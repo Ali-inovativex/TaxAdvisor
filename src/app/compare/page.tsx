@@ -1,11 +1,27 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { ComparisonTable } from "@/components/products/ComparisonTable";
 import { PRODUCTS } from "@/data/products";
-import type { Product } from "@/lib/types";
+import type { Product, SupportFeatureKey } from "@/lib/types";
 import { formatPrice, cn } from "@/lib/utils";
+
+/** Attributes the user can compare products by. */
+const COMPARE_OPTIONS: { value: string; label: string }[] = [
+  { value: "price", label: "Price" },
+  { value: "salaryIncome", label: "Salary income" },
+  { value: "donations", label: "Donations" },
+  { value: "medicalExpenses", label: "Medical expenses" },
+  { value: "investmentIncome", label: "Investment income" },
+  { value: "rentalIncome", label: "Rental income" },
+  { value: "freelanceIncome", label: "Freelance income" },
+  { value: "businessExpenses", label: "Business expenses" },
+  { value: "expertHelp", label: "Expert help" },
+  { value: "fullService", label: "Full service" },
+  { value: "corporateFiling", label: "Corporate filing" },
+  { value: "nilCorporateReturn", label: "Nil return" },
+];
 
 function CompareContent() {
   const searchParams = useSearchParams();
@@ -15,6 +31,7 @@ function CompareContent() {
   const [selectedIds, setSelectedIds] = useState<string[]>(
     initialIds.length > 0 ? initialIds : ["free", "deluxe", "premier"],
   );
+  const [compareBy, setCompareBy] = useState<string>("price");
 
   // Load the merged catalog (reflects admin edits); fall back to the seed.
   useEffect(() => {
@@ -36,6 +53,16 @@ function CompareContent() {
 
   const selectedProducts = products.filter((p) => selectedIds.includes(p.id));
 
+  // Order the compared products by the chosen attribute.
+  const orderedProducts = useMemo(() => {
+    const list = [...selectedProducts];
+    if (compareBy === "price") {
+      return list.sort((a, b) => a.price - b.price);
+    }
+    const key = compareBy as SupportFeatureKey;
+    return list.sort((a, b) => Number(b.supports[key]) - Number(a.supports[key]));
+  }, [selectedProducts, compareBy]);
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
       <div className="mb-10">
@@ -46,7 +73,7 @@ function CompareContent() {
       </div>
 
       {/* Product selector */}
-      <div className="mb-8 flex flex-wrap gap-2">
+      <div className="mb-6 flex flex-wrap gap-2">
         {products.map((product) => {
           const isSelected = selectedIds.includes(product.id);
           return (
@@ -68,7 +95,30 @@ function CompareContent() {
         })}
       </div>
 
-      <ComparisonTable products={selectedProducts} />
+      {/* Compare by */}
+      <div className="mb-8 flex flex-wrap items-center gap-3">
+        <label htmlFor="compare-by" className="text-sm font-medium text-slate-700">
+          Compare products by:
+        </label>
+        <select
+          id="compare-by"
+          value={compareBy}
+          onChange={(e) => setCompareBy(e.target.value)}
+          className="rounded-lg border border-slate-300 px-4 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+        >
+          {COMPARE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <ComparisonTable
+        products={orderedProducts}
+        highlightKey={compareBy}
+        featureKeys={COMPARE_OPTIONS.filter((o) => o.value !== "price").map((o) => o.value)}
+      />
     </div>
   );
 }

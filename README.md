@@ -14,9 +14,11 @@ TaxAdvisor helps users choose the right tax-software product for their situation
 
 - **Frontend:** React 19, Next.js 16 (App Router), TypeScript, Tailwind CSS v4
 - **Backend:** Next.js API routes (`/api/products`, `/api/recommend`, `/api/assistant`, `/api/admin/*`)
+- **Database:** MongoDB Atlas via the official `mongodb` Node.js driver
 - **AI:** Simulated assistant — turns free text into questionnaire answers and runs the same rule engine as the wizard (no external API key required)
 - **PDF:** `jspdf` for client-side recommendation export
 - **Tooling:** ESLint (`eslint-config-next`), TypeScript strict mode
+- **Testing:** Vitest (unit tests for the recommendation engine, AI safety guard, and product copy)
 
 ## 4. Setup Instructions
 
@@ -42,22 +44,42 @@ npm start
 npm run lint
 ```
 
+### Automated tests
+
+```bash
+# Run the unit test suite once
+npm test
+
+# Watch mode
+npm run test:watch
+```
+
 ## 6. Environment Variables
 
 No external AI API key is required — the assistant is fully simulated.
 
-The only optional environment variables are the admin credentials. If not set, they default to the values below:
+MongoDB is required for persistent product edits in production. The app uses `src/data/products.ts` as the seed catalog and stores runtime/admin edits in MongoDB.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
+| `MONGODB_URI` | — | MongoDB Atlas connection string |
+| `MONGODB_DB` | `taxadvisor` | Database name used by the app |
 | `ADMIN_USERNAME` | `admin` | Admin panel username |
 | `ADMIN_PASSWORD` | `Test@1122` | Admin panel password |
 
 To override, create a `.env.local` file:
 
 ```bash
+MONGODB_URI="mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority"
+MONGODB_DB=taxadvisor
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=Test@1122
+```
+
+Seed the database manually when needed:
+
+```bash
+npm run db:seed
 ```
 
 > If you later integrate a real AI provider, add its key (e.g. `OPENAI_API_KEY`) to `.env.local` and read it inside `/api/assistant`.
@@ -68,7 +90,7 @@ ADMIN_PASSWORD=Test@1122
 |------|-------|-------------|
 | Landing | `/` | Header, hero + CTAs, product previews, how-it-works, FAQ, footer |
 | Products | `/products` | Browse products with filter (type/feature), sort (price), and feature search |
-| Compare | `/compare` | Side-by-side feature comparison table (mobile-scrollable) |
+| Compare | `/compare` | Side-by-side comparison with exact supported / not-supported bullet summaries plus a detailed feature matrix |
 | Recommendation Wizard | `/recommend` | Multi-step questionnaire with progress, validation, conditional steps, and a result screen |
 | AI Assistant | `/assistant` | Simulated, safety-guarded chatbot for product selection |
 | Admin / Config | `/admin/products` | Login-protected, editable product configuration (`/admin` redirects here) |
@@ -88,7 +110,7 @@ ADMIN_PASSWORD=Test@1122
 
 ## 8. Product Data Structure
 
-Products are stored as structured data in `src/data/products.ts` (never hardcoded inside UI components). Each product satisfies the `Product` type in `src/lib/types.ts`:
+Products are seeded from structured data in `src/data/products.ts` (never hardcoded inside UI components). Runtime reads/writes go through MongoDB via `src/lib/catalog.ts`. Each product satisfies the `Product` type in `src/lib/types.ts`:
 
 ```ts
 type Product = {
@@ -104,7 +126,9 @@ type Product = {
 
 `SupportFeatures` is the single set of 18 capability flags (e.g. `salaryIncome`, `investmentIncome`, `capitalGains`, `freelanceIncome`, `businessExpenses`, `expertHelp`, `fullService`, `corporateFiling`, `nilCorporateReturn`, …).
 
-Feature **display metadata** (labels, descriptions, categories) lives separately in `src/data/features.ts`, so the products page, comparison table, wizard, admin page, and assistant all share one source of truth for wording.
+Feature **display metadata** (labels, descriptions, categories) lives separately in `src/data/features.ts`, so the products page, comparison table, wizard, admin page, and assistant all share one source of truth for capability wording.
+
+Plain-language product bullets ("Supports" / "Does not support") live in `src/data/product-details.ts`. These are the exact marketing bullets shown on the Products and Compare pages. They are intentionally separate from the structured feature flags because some bullets are descriptive sub-points (for example, "Expert chat", "Progress tracking", "Nil return") rather than independent recommendation-engine features.
 
 ### Catalog (8 products)
 
@@ -119,7 +143,7 @@ Feature **display metadata** (labels, descriptions, categories) lives separately
 | Business Corporate | $400 | Incorporated companies with revenue |
 | Nil Corporate Return | $175 | Incorporated companies with no revenue |
 
-> The seed catalog can be edited at runtime from the admin panel; edits are persisted to `runtime-data/products.json` and merged on top of the seed.
+> The seed catalog is automatically copied into MongoDB on first read if the `products` collection is empty. Admin edits are persisted in the MongoDB `taxadvisor.products` collection.
 
 ## 9. Recommendation Engine
 
@@ -193,13 +217,38 @@ A safety guard (`detectUnsafeIntent`) intercepts unsafe prompts (guarantees, eli
 
 - **Login:** username `admin`, password `Test@1122` (server-set session cookie; checked on the server).
 - **Edit:** name, price, description, "best for", and per-feature support (checkboxes) for each product.
-- **Save:** validates against the product schema, then **persists** to `runtime-data/products.json`. Saved edits are reflected on the Products page, Compare page, `/api/products`, and recommendation prices.
+- **Save:** validates against the product schema, then **persists** to MongoDB. Saved edits are reflected on the Products page, Compare page, `/api/products`, and recommendation prices.
 - **Tools:** schema validation panel (lists missing/invalid fields and blocks invalid saves), **Export JSON**, **Reset to default**, and **Log out**.
 - **Read-only reference:** feature definitions (by category) and the full questionnaire configuration (with conditional/exclusive badges).
 
 ## 12. Manual Verification
 
-All core flows were verified manually and via `curl` against the API routes (`POST /api/recommend`, `POST /api/assistant`, and the admin endpoints).
+Automated testing is optional for this project (bonus). Both automated unit tests **and** manual verification are provided. A production build was also run successfully.
+
+```bash
+npm test
+npm run build
+npx tsc --noEmit
+```
+
+### Automated tests (bonus)
+
+Unit tests are written with **Vitest** and live next to the code they cover:
+
+| Test file | Covers |
+|-----------|--------|
+| `src/lib/recommendation.test.ts` | All product scenarios in priority order, the incorporated-override, and `validateAnswers` |
+| `src/lib/ai-assistant.test.ts` | AI safety guard (no refund guarantee / eligibility / authority claims) and core intents (greeting, recommendation, comparison) |
+| `src/data/product-details.test.ts` | Exact Supports / Does-not-support bullets (incl. Nil Corporate Return) and the feature-derived fallback |
+
+Run them with `npm test` — current status: **24 tests passing**.
+
+MongoDB persistence was verified by running:
+
+```bash
+npm run db:seed
+# Expected: Seeded 8 products into "taxadvisor.products".
+```
 
 ### Required recommendation scenarios
 
@@ -244,28 +293,35 @@ curl -s -X POST http://localhost:3000/api/assistant \
 ### UI checklist
 
 **Landing (`/`)** — hero + CTAs, product previews, how-it-works, FAQ (expand/collapse), footer.
-**Products (`/products`)** — type filter, feature filter, price sort, feature search.
-**Compare (`/compare`)** — toggle products; table updates; horizontally scrollable on mobile; `?products=free,deluxe` pre-selects.
-**Wizard (`/recommend`)** — progress bar, validation on required steps, conditional Company-Revenue step appears only for incorporated, "No special deductions" is mutually exclusive, result shows reasons/matched inputs/upgrade/warnings/disclaimer, restart, **Download PDF**.
+**Products (`/products`)** — type filter, feature filter, price sort, feature search, exact Supports / Does-not-support product bullets.
+**Compare (`/compare`)** — toggle products; exact Supports / Does-not-support bullet rows; detailed feature matrix; table updates; horizontally scrollable on mobile; `?products=free,deluxe` pre-selects.
+**Wizard (`/recommend`)** — progress bar, validation on required steps, conditional Company-Revenue step appears only for incorporated, "No special deductions" is mutually exclusive, result shows reasons/matched inputs/upgrade/warnings/disclaimer, restart, **Download PDF**. Progress (step + answers + result) is **persisted to `localStorage`** (`taxadvisor:wizard:v1`) so a refresh or accidental tab close restores where you left off; **Start over** clears it.
 **Assistant (`/assistant`)** — recommendations, feasibility, comparison, and safe responses to unsafe prompts.
-**Admin (`/admin/products`)** — login gate, inline editing + save persists, validation blocks invalid saves, export/reset/logout.
-**Global** — dark-mode toggle persists; EN/FR language switcher translates the chrome.
+**Admin (`/admin/products`)** — login gate, inline editing + save persists to MongoDB, validation blocks invalid saves, export/reset/logout.
+**Global** — futuristic UI theme, dark-mode sliding toggle persists, route-transition loading overlay blocks clicks while pages load.
+
+### Product bullet verification
+
+The exact Supports / Does-not-support bullets were verified on both `/products` and `/compare`.
+
+Example: **Nil Corporate Return** shows:
+
+- Supports: Incorporated company filing, No-revenue company, Nil return
+- Does not support: Personal tax return, Companies with revenue
 
 ## 13. Known Limitations
 
 - **Auth is demo-grade.** A simple session cookie checked server-side; not production authentication (no hashing, CSRF protection, or rate limiting).
-- **Persistence is file-based.** Admin edits are written to `runtime-data/products.json` on the server's local filesystem; this won't persist on stateless/serverless hosting or scale across instances.
-- **Recommendation rules use the seed definitions.** Admin price/name edits are reflected in recommendation results, but the rule logic itself (which features map to which product) uses the seed `supports` for determinism; structural edits show on the Products/Compare/Admin views.
+- **MongoDB is required in production.** Vercel deployments must define `MONGODB_URI`, `MONGODB_DB`, `ADMIN_USERNAME`, and `ADMIN_PASSWORD` as environment variables.
+- **Recommendation rules use the structured feature flags.** The exact product marketing bullets are displayed from `src/data/product-details.ts`; the rule engine still relies on the 18 boolean support flags for deterministic recommendations.
 - **The AI is simulated.** It uses keyword/intent matching, not a language model, so very unusual phrasing may fall back to a generic prompt.
-- **i18n covers the UI chrome** (nav, landing, footer, result actions), not product/questionnaire copy.
-- **No automated test suite** (optional for this task) — verification is manual + `curl`.
+- **Automated tests are unit-level only.** Vitest covers the recommendation engine, AI safety guard, and product copy; component/end-to-end tests are not yet included.
 
 ## 14. Future Improvements
 
-- Replace file persistence with a database (e.g. SQLite/Postgres) and proper auth (hashed passwords, sessions, RBAC).
+- Replace demo auth with production auth (hashed passwords, secure sessions, CSRF protection, rate limiting, RBAC).
 - Plug a real LLM into `/api/assistant` behind the existing safety guard, with the product catalog as grounded context.
-- Add automated tests (unit tests for the recommendation engine and safety guard; e2e tests for the wizard and admin flows).
-- Full i18n coverage including product and questionnaire content, with locale-aware currency formatting.
+- Expand automated test coverage with component and end-to-end tests for the wizard and admin flows (unit tests for the engine and safety guard are already included).
 - Admin: add/remove products, audit log, and import-from-JSON (the export already exists).
 - Accessibility audit and keyboard-navigation polish across the wizard and chat.
 
@@ -276,7 +332,7 @@ curl -s -X POST http://localhost:3000/api/assistant \
 **What it was used for:**
 - Scaffolding the Next.js + TypeScript + Tailwind project and configuration.
 - Generating React components and pages (landing, products, compare, wizard, assistant, admin), shared UI primitives, and the API routes.
-- Implementing the data-driven layers: product/feature/questionnaire data structures, the priority-ordered recommendation engine, the simulated AI assistant and its safety guard, admin auth + persistence, dark mode, i18n, and PDF export.
+- Implementing the data-driven layers: product/feature/questionnaire data structures, the priority-ordered recommendation engine, the simulated AI assistant and its safety guard, admin auth + MongoDB persistence, dark mode, route loading overlay, and PDF export.
 - Drafting this README.
 
 **What was AI-assisted vs. specified:**
@@ -287,7 +343,7 @@ curl -s -X POST http://localhost:3000/api/assistant \
 - Every change was compiled with `npm run build` and checked with ESLint; type errors and lint issues were fixed.
 - The recommendation engine was verified by submitting answers to `POST /api/recommend` and confirming each required scenario produced the expected product.
 - The assistant (including unsafe prompts) was verified via `POST /api/assistant`, confirming safe phrasing, disclaimers, and that forbidden claims are never produced.
-- The admin flow (login, save/persist, validation, public reflection, reset) was verified end-to-end with authenticated `curl` requests.
+- The admin flow (login, save/persist to MongoDB, validation, public reflection, reset) was verified end-to-end.
 
 **What was written/decided manually:**
 - Business rules, product data, and acceptance scenarios came from the project requirements.
@@ -304,15 +360,15 @@ src/
 │   └── api/                # products, recommend, assistant, admin/*
 ├── components/
 │   ├── ui/                 # Button, Card, Badge, ProgressBar
-│   ├── layout/             # Navbar, Footer
+│   ├── layout/             # Navbar, Footer, RouteLoadingOverlay
 │   ├── products/           # ProductCard, ComparisonTable, ProductsExplorer
 │   ├── wizard/             # QuestionStep, RecommendationResult
 │   ├── assistant/          # ChatWidget
 │   ├── admin/              # ProductAdmin, AdminLogin
 │   └── providers/          # Theme + Language context
-├── data/                   # products.ts, questionnaire.ts, features.ts (source of truth)
+├── data/                   # products.ts, product-details.ts, questionnaire.ts, features.ts
 └── lib/                    # types, recommendation, ai-assistant, catalog, auth,
-                            # product-schema, i18n, utils
+                            # mongodb, product-schema, i18n, utils
 ```
 
 ---

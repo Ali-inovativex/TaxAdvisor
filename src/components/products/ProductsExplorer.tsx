@@ -23,6 +23,27 @@ function productType(product: Product): Exclude<ProductType, "all"> {
   return "personal";
 }
 
+/**
+ * Default display order (highest tier first). Products not listed here fall to
+ * the end, preserving their catalog order.
+ */
+const DEFAULT_ORDER = [
+  "business-corporate",
+  "nil-corporate",
+  "expert-full-service",
+  "expert-assist",
+  "self-employed",
+  "premier",
+  "deluxe",
+  "free",
+];
+
+function byDefaultOrder(a: Product, b: Product): number {
+  const ia = DEFAULT_ORDER.indexOf(a.id);
+  const ib = DEFAULT_ORDER.indexOf(b.id);
+  return (ia === -1 ? DEFAULT_ORDER.length : ia) - (ib === -1 ? DEFAULT_ORDER.length : ib);
+}
+
 /** Does a product match the free-text feature search? */
 function matchesSearch(product: Product, query: string): boolean {
   const q = query.trim().toLowerCase();
@@ -51,6 +72,7 @@ export function ProductsExplorer({ products }: { products: Product[] }) {
 
     if (sort === "price-asc") list = [...list].sort((a, b) => a.price - b.price);
     else if (sort === "price-desc") list = [...list].sort((a, b) => b.price - a.price);
+    else list = [...list].sort(byDefaultOrder);
 
     return list;
   }, [products, type, sort, search, feature]);

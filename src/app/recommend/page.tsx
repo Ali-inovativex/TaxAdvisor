@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Answers, RecommendationResult } from "@/lib/types";
 import { isQuestionRequired, visibleQuestions } from "@/lib/recommendation";
 import { QuestionStep } from "@/components/wizard/QuestionStep";
@@ -9,12 +9,49 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 
+/** Versioned key so the saved shape can be invalidated later if it changes. */
+const STORAGE_KEY = "taxadvisor:wizard:v1";
+
 export default function RecommendPage() {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Answers>({});
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RecommendationResult | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Tracks whether we've restored from localStorage, so the save effect doesn't
+  // overwrite stored progress with the initial empty state before hydration.
+  const hydrated = useRef(false);
+
+  // Restore any in-progress wizard state on mount.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          step?: number;
+          answers?: Answers;
+          result?: RecommendationResult | null;
+        };
+        if (saved.answers && typeof saved.answers === "object") setAnswers(saved.answers);
+        if (typeof saved.step === "number") setStep(saved.step);
+        if (saved.result) setResult(saved.result);
+      }
+    } catch {
+      // Corrupt/unavailable storage — start fresh.
+    }
+    hydrated.current = true;
+  }, []);
+
+  // Persist wizard state whenever it changes (after the initial restore).
+  useEffect(() => {
+    if (!hydrated.current) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ step, answers, result }));
+    } catch {
+      // Ignore quota / serialization errors.
+    }
+  }, [step, answers, result]);
 
   // Visible questions depend on answers (conditional steps), so recompute them.
   const questions = useMemo(() => visibleQuestions(answers), [answers]);
@@ -85,6 +122,11 @@ export default function RecommendPage() {
     setAnswers({});
     setResult(null);
     setError(null);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
   }
 
   const isLastStep = safeStep >= questions.length - 1;

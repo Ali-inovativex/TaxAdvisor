@@ -1,11 +1,23 @@
 import { Fragment } from "react";
 import type { Product } from "@/lib/types";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, cn } from "@/lib/utils";
 import { FEATURE_CATEGORIES, featuresByCategory } from "@/data/features";
 import { getProductDetails } from "@/data/product-details";
 
-export function ComparisonTable({ products }: { products: Product[] }) {
+export function ComparisonTable({
+  products,
+  highlightKey,
+  featureKeys,
+}: {
+  products: Product[];
+  highlightKey?: string;
+  /** When provided, only these feature rows are shown (in this order). */
+  featureKeys?: string[];
+}) {
   const grouped = featuresByCategory();
+  const allowed = featureKeys ? new Set(featureKeys) : null;
+  const visibleByCategory = (category: (typeof FEATURE_CATEGORIES)[number]) =>
+    allowed ? grouped[category].filter((f) => allowed.has(f.key)) : grouped[category];
 
   if (products.length === 0) {
     return (
@@ -26,7 +38,14 @@ export function ComparisonTable({ products }: { products: Product[] }) {
             {products.map((product) => (
               <th key={product.id} className="px-4 py-3 text-center font-semibold text-slate-900">
                 <div>{product.name}</div>
-                <div className="mt-1 text-brand-600">{formatPrice(product.price, product.currency)}</div>
+                <div
+                  className={cn(
+                    "mt-1 inline-block rounded-md px-2 text-brand-600",
+                    highlightKey === "price" && "bg-brand-100 font-bold text-brand-700",
+                  )}
+                >
+                  {formatPrice(product.price, product.currency)}
+                </div>
               </th>
             ))}
           </tr>
@@ -86,7 +105,7 @@ export function ComparisonTable({ products }: { products: Product[] }) {
             })}
           </tr>
 
-          {FEATURE_CATEGORIES.map((category) => (
+          {FEATURE_CATEGORIES.filter((category) => visibleByCategory(category).length > 0).map((category) => (
             <Fragment key={category}>
               <tr className="bg-slate-50">
                 <td
@@ -96,9 +115,17 @@ export function ComparisonTable({ products }: { products: Product[] }) {
                   {category}
                 </td>
               </tr>
-              {grouped[category].map((feature) => (
-                <tr key={feature.key} className="border-b border-slate-50">
-                  <td className="sticky left-0 z-10 bg-white px-4 py-2 text-slate-700" title={feature.description}>
+              {visibleByCategory(category).map((feature) => {
+                const isHighlighted = feature.key === highlightKey;
+                return (
+                <tr key={feature.key} className={cn("border-b border-slate-50", isHighlighted && "bg-brand-50")}>
+                  <td
+                    className={cn(
+                      "sticky left-0 z-10 px-4 py-2 text-slate-700",
+                      isHighlighted ? "bg-brand-50 font-semibold text-brand-700" : "bg-white",
+                    )}
+                    title={feature.description}
+                  >
                     {feature.label}
                   </td>
                   {products.map((product) => (
@@ -115,7 +142,8 @@ export function ComparisonTable({ products }: { products: Product[] }) {
                     </td>
                   ))}
                 </tr>
-              ))}
+                );
+              })}
             </Fragment>
           ))}
         </tbody>
